@@ -38,6 +38,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   if the session cannot be ended it says so and stays on the page. No API,
   migration, CRD or chart change.
 
+### Security
+
+- Updated `kube` to 4.2.1 for RUSTSEC-2026-0600 and `url` to 2.5.9 for
+  RUSTSEC-2026-0592 (with `form_urlencoded` 1.2.3). No configuration or API
+  change.
+
 ## [0.3.36] - 2026-11-20
 
 Steward v0.3.36 lets tenant administrators cancel any unfinished run and records who asked to
