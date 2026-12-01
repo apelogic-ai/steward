@@ -1091,20 +1091,29 @@ if ! grep -A1 -F 'name: STEWARD_LITELLM_SPEND_LOG_TIMEOUT_SECONDS' "${rendered}"
   exit 1
 fi
 
-helm_template "${governed_inputs[@]}" \
-  --set-string config.mint.issuer=https://mint.example.test \
-  --set-string config.mint.spiffeTrustDomain=customer.example.test \
-  --set-string config.mint.openshellNamespace=customer-openshell \
-  --set-string config.apiserver.anthropicInferenceEndpoint=https://messages.example.test \
-  --show-only templates/all.yaml > "${rendered}"
-controller_environment="$(awk '/^        - name: controller$/ { found = 1 } found && /^---$/ { exit } found' "${rendered}")"
+controller_environment() {
+  helm_template "${governed_inputs[@]}" \
+    --set-string config.mint.issuer=https://mint.example.test \
+    --set-string config.mint.spiffeTrustDomain=customer.example.test \
+    --set-string config.mint.openshellNamespace=customer-openshell \
+    --set-string config.apiserver.anthropicInferenceEndpoint=https://messages.example.test \
+    --set-string "inference.mode=$1" > "${rendered}"
+  awk '/^        - name: controller$/ { found = 1 } found && /^---$/ { exit } found' "${rendered}"
+}
+managed_controller_environment="$(controller_environment managed)"
 for expected in \
   'name: STEWARD_TASK_INFERENCE_ENDPOINT, value: "https://inference.example.test/v1/responses"' \
   'name: STEWARD_TASK_ANTHROPIC_INFERENCE_ENDPOINT, value: "https://messages.example.test"'; do
-  if ! grep -qF "${expected}" <<<"${controller_environment}"; then
-    echo "the controller must receive the configured model gateway endpoint: ${expected}" >&2
+  if ! grep -qF "${expected}" <<<"${managed_controller_environment}"; then
+    echo "managed inference must pass the model gateway endpoint to the controller: ${expected}" >&2
     exit 1
   fi
 done
+stock_controller_environment="$(controller_environment stock)"
+if [[ -z "${stock_controller_environment}" ]] ||
+  grep -qE 'STEWARD_TASK_(ANTHROPIC_)?INFERENCE_ENDPOINT' <<<"${stock_controller_environment}"; then
+  echo 'stock inference must preserve the existing controller environment' >&2
+  exit 1
+fi
 
 echo 'core-only chart dependency boundary passed'

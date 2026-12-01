@@ -27,6 +27,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A run with managed inference whose coding agent cannot reach the model gateway
+  now fails with the Task `failureReason` `inference_unreachable` and the run
+  `errorCategory` `inference-unreachable`, and the run page says what to do.
+  Before, the reason was `network`, `model` or `agent`, and the run page showed
+  `execution-failed`. It covers refused and reset connections, DNS failures,
+  timeouts, TLS failures, failed redirects, and streams that end early. A
+  rejected key, an exhausted budget and a tool failure still take precedence,
+  and stock inference is unchanged. Clients that match `failureReason` values
+  must add the new one. With `inference.mode=managed` the chart now also passes
+  `config.apiserver.inferenceEndpoint` and
+  `config.apiserver.anthropicInferenceEndpoint` to the controller as
+  `STEWARD_TASK_INFERENCE_ENDPOINT` and
+  `STEWARD_TASK_ANTHROPIC_INFERENCE_ENDPOINT`, so that it recognizes the model
+  gateway's address; both are optional for the controller. Stock installs
+  render unchanged. There is no new chart value, migration or CRD change.
 - The **Access pending** screen, shown to a signed-in person who has no role
   yet, now has a **Sign out** button (#697). A session keeps the role it had
   at sign-in, so a person who is granted a role (for example the first

@@ -170,6 +170,9 @@ export function inferenceFailureGuidance(errorCategory: string | null | undefine
   if (errorCategory === "inference-budget-exhausted") {
     return "The saved API key has no remaining budget. Replace it in Connections or ask an administrator to increase its budget.";
   }
+  if (errorCategory === "inference-unreachable") {
+    return "The coding agent could not reach the model service. Try again, or ask an administrator to check the model service connection.";
+  }
   return null;
 }
 

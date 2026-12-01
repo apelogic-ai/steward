@@ -2499,6 +2499,8 @@ pub(crate) fn bounded_task_error_category(reason: Option<&str>) -> Option<&'stat
             "inference-key-rejected"
         } else if reason == "inference_budget_exhausted" {
             "inference-budget-exhausted"
+        } else if reason == "inference_unreachable" {
+            "inference-unreachable"
         } else {
             "execution-failed"
         }

@@ -683,21 +683,155 @@ fn is_agent_start_failure(exit_code: i32, stderr: &[u8]) -> bool {
 }
 
 #[cfg(feature = "runtime")]
+fn is_inference_line(line: &str, model_providers: &[String]) -> bool {
+    let provider_named = model_providers.iter().any(|provider| {
+        let provider = provider.to_ascii_lowercase();
+        line.split(|character: char| !is_name_character(character))
+            .any(|token| token == provider)
+    });
+    line.contains("inference") || line.contains("litellm") || provider_named
+}
+
+#[cfg(feature = "runtime")]
+fn is_name_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+}
+
+/// Whether a lowercase line names a configured model gateway. When the line carries a URL on the
+/// gateway's host, its path must also be under the configured endpoint, because other services
+/// may share the host.
+#[cfg(feature = "runtime")]
+fn names_model_gateway(line: &str, endpoint: &str) -> bool {
+    let Ok(endpoint) = Url::parse(endpoint) else {
+        return false;
+    };
+    let Some(host) = endpoint.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    let endpoint_path = endpoint.path().trim_end_matches('/').to_ascii_lowercase();
+    line.match_indices(&host).any(|(start, host)| {
+        let after_host = &line[start + host.len()..];
+        let is_whole_name = !line[..start].ends_with(is_name_character)
+            && !after_host
+                .trim_start_matches('.')
+                .starts_with(is_name_character);
+        let target = after_host.strip_prefix(':').map_or(after_host, |port| {
+            port.trim_start_matches(|character: char| character.is_ascii_digit())
+        });
+        let is_endpoint_path = !target.starts_with('/')
+            || target
+                .strip_prefix(&endpoint_path)
+                .is_some_and(|rest| !rest.starts_with(is_name_character));
+        is_whole_name && is_endpoint_path
+    })
+}
+
+/// Transport failures as common HTTP, TLS and DNS clients word them. No phrase names an agent.
+#[cfg(feature = "runtime")]
+const TRANSPORT_FAILURE_PHRASES: &[&str] = &[
+    // Connections
+    "connection refused",
+    "econnrefused",
+    "connection reset",
+    "econnreset",
+    "connection closed",
+    "connection aborted",
+    "connection error",
+    "failed to connect",
+    "unable to connect",
+    "could not connect",
+    "error sending request",
+    "socket hang up",
+    "broken pipe",
+    "unexpected eof",
+    "network is unreachable",
+    "enetunreach",
+    "no route to host",
+    "ehostunreach",
+    // DNS
+    "dns error",
+    "failed to lookup address",
+    "could not resolve host",
+    "name or service not known",
+    "no such host",
+    "name resolution",
+    "enotfound",
+    "eai_again",
+    // Timeouts
+    "timed out",
+    "etimedout",
+    "connection timeout",
+    "request timeout",
+    "read timeout",
+    "deadline exceeded",
+    // TLS
+    "tls handshake",
+    "ssl handshake",
+    "invalid peer certificate",
+    "certificate verify failed",
+    "certificate has expired",
+    "self-signed certificate",
+    "self signed certificate",
+    "unable to verify the first certificate",
+    "unable to get local issuer certificate",
+    "certificate signed by unknown authority",
+    // Redirects and streams
+    "error following redirect",
+    "too many redirects",
+    "unexpected redirect",
+    "stream disconnected",
+    "stream closed before completion",
+];
+
+#[cfg(feature = "runtime")]
+fn is_unreachable_inference_line(line: &str, inference: &InferenceFailureContext) -> bool {
+    let concerns_inference = is_inference_line(line, &inference.model_providers)
+        || inference
+            .endpoints
+            .iter()
+            .any(|endpoint| names_model_gateway(line, endpoint));
+    let concerns_tools = line.contains("steward-connections-bridge:")
+        || line
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .any(|word| word == "mcp");
+    let announces_retry =
+        line.contains("reconnecting") || line.contains("retrying") || line.contains("will retry");
+    concerns_inference
+        && !concerns_tools
+        && !announces_retry
+        && TRANSPORT_FAILURE_PHRASES
+            .iter()
+            .any(|phrase| line.contains(phrase))
+}
+
+/// Whether the agent could not complete a model request because of a transport failure. With
+/// `existing` "model", the transport failure must follow every model error line.
+#[cfg(feature = "runtime")]
+fn inference_unreachable(
+    stderr: &[u8],
+    existing: &str,
+    inference: &InferenceFailureContext,
+) -> bool {
+    let mut unreachable = false;
+    for line in String::from_utf8_lossy(stderr).lines() {
+        let line = line.to_ascii_lowercase();
+        if is_unreachable_inference_line(&line, inference) {
+            unreachable = true;
+        } else if existing == "model" && task_agent_failure_category(line.as_bytes()) == "model" {
+            unreachable = false;
+        }
+    }
+    unreachable
+}
+
+#[cfg(feature = "runtime")]
 fn managed_inference_failure_category(
     stderr: &[u8],
     model_providers: &[String],
 ) -> Option<&'static str> {
     String::from_utf8_lossy(stderr).lines().find_map(|line| {
         let line = line.to_ascii_lowercase();
-        let provider_named = model_providers.iter().any(|provider| {
-            let provider = provider.to_ascii_lowercase();
-            line.split(|character: char| {
-                !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
-            })
-            .any(|token| token == provider)
-        });
-        let is_inference_error =
-            line.contains("inference") || line.contains("litellm") || provider_named;
+        let is_inference_error = is_inference_line(&line, model_providers);
         if is_inference_error
             && (line.contains("invalid api key")
                 || line.contains("invalid_api_key")
@@ -744,6 +878,13 @@ fn task_failure_category(stderr: &[u8], inference: &InferenceFailureContext) -> 
     }
     if has_tool_failure_line(stderr) {
         return TASK_TOOL_FAILURE;
+    }
+    if inference.managed
+        && matches!(existing, "agent" | "model" | "network")
+        && inference_unreachable(stderr, existing, inference)
+    {
+        return managed_inference_failure_category(stderr, &inference.model_providers)
+            .unwrap_or("inference_unreachable");
     }
     existing
 }

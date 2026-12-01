@@ -849,6 +849,8 @@ Steward release namespace also creates `steward-workflows`.
 - `config.apiserver.inferenceEndpoint` is the OpenAI-compatible Responses endpoint for
   `codex-v1`; `config.apiserver.anthropicInferenceEndpoint` is the Anthropic-compatible API
   base URL for `claude-code-v1`. Agent images, packages, and bindings cannot override them.
+  After v0.3.36, with `inference.mode=managed`, the chart also passes both to the controller,
+  which uses them only to recognize failed model requests in a run's error output.
 - `jira.enabled` defaults to `false`. When enabled, `jiraBaseUrl`,
   `jiraProjectKey`, and `jiraAccountEmail` are required; the base URL must be
   HTTPS and the account email must correspond to the token in the existing

@@ -416,8 +416,17 @@ fn openshell_connection_config() -> Result<OpenShellConnectionConfig, io::Error>
     })
 }
 
-fn inference_endpoints(_read: impl Fn(&str) -> Option<String>) -> Vec<String> {
-    Vec::new()
+/// The model gateway endpoints that agents use. They only help to explain a failed run, so an
+/// unset endpoint is not an error.
+fn inference_endpoints(read: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    [
+        "STEWARD_TASK_INFERENCE_ENDPOINT",
+        "STEWARD_TASK_ANTHROPIC_INFERENCE_ENDPOINT",
+    ]
+    .into_iter()
+    .filter_map(read)
+    .filter(|endpoint| !endpoint.is_empty())
+    .collect()
 }
 
 fn connections_bridge_startup_log(artifact: &VerifiedConnectionsBridgeArtifact) -> String {

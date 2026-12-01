@@ -108,6 +108,13 @@ acceptance. `tool-failed` means an approved tool could not complete the request;
 it takes precedence over `output-missing` when the tool failure prevented the
 required output.
 
+With managed inference, releases after v0.3.36 also report
+`inference-unreachable`: the coding agent could not complete a request to the
+model gateway because the connection failed (refused or reset connection, DNS,
+timeout, TLS, redirect, or a stream that ended early). `inference-key-rejected`,
+`inference-budget-exhausted`, and `tool-failed` take precedence over it. The
+Task's `failureReason` is then `inference_unreachable`.
+
 `GET /app/api/v1/runs/{taskUid}/events` is the owner-scoped live-refresh
 boundary. It holds one `text/event-stream` response open, emits a complete
 atomic run-and-timeline `snapshot`, then emits `run` events when that state
