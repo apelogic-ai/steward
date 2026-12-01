@@ -412,6 +412,7 @@ fn openshell_connection_config() -> Result<OpenShellConnectionConfig, io::Error>
             .transpose()?,
         bridge_image,
         bridge_artifact_trust_mode,
+        inference_endpoints: Vec::new(),
     })
 }
 

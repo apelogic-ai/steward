@@ -175,6 +175,7 @@ impl Harness {
             bridge_gateway_origin: Some(mcp_gateway_origin.to_owned()),
             bridge_gateway_version: Some("0.4.9".to_owned()),
             bridge_runtime_namespace: Some(CONNECTIONS_NAMESPACE.to_owned()),
+            inference_endpoints: Vec::new(),
         })
         .await
         .map_err(|error| io::Error::other(format!("connect OpenShell: {error:?}")).into())

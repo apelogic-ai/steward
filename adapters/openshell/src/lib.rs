@@ -722,16 +722,23 @@ fn managed_inference_failure_category(
     })
 }
 
+/// What identifies a model request in a failed agent's error output.
 #[cfg(feature = "runtime")]
-fn task_failure_category(
-    stderr: &[u8],
-    managed_inference: bool,
-    model_providers: &[String],
-) -> &'static str {
+#[derive(Clone, Debug, Default)]
+struct InferenceFailureContext {
+    managed: bool,
+    model_providers: Vec<String>,
+    /// Configured model gateway endpoints, as the sandboxed agent addresses them.
+    endpoints: Vec<String>,
+}
+
+#[cfg(feature = "runtime")]
+fn task_failure_category(stderr: &[u8], inference: &InferenceFailureContext) -> &'static str {
     let existing = task_agent_failure_category(stderr);
-    if managed_inference
+    if inference.managed
         && matches!(existing, "agent" | "authentication")
-        && let Some(category) = managed_inference_failure_category(stderr, model_providers)
+        && let Some(category) =
+            managed_inference_failure_category(stderr, &inference.model_providers)
     {
         return category;
     }
@@ -744,12 +751,9 @@ fn task_failure_category(
 #[cfg(feature = "runtime")]
 fn required_output_failure_reason(
     stderr: Option<&[u8]>,
-    managed_inference: bool,
-    model_providers: &[String],
+    inference: &InferenceFailureContext,
 ) -> String {
-    if stderr.is_some_and(|stderr| {
-        task_failure_category(stderr, managed_inference, model_providers) == TASK_TOOL_FAILURE
-    }) {
+    if stderr.is_some_and(|stderr| task_failure_category(stderr, inference) == TASK_TOOL_FAILURE) {
         TASK_TOOL_FAILURE.to_owned()
     } else {
         REQUIRED_OUTPUT_MISSING_FAILURE.to_owned()
@@ -788,8 +792,7 @@ fn attach_task_agent_failure_category(
     stdout: &[u8],
     stderr: &[u8],
     retain_transcript: bool,
-    managed_inference: bool,
-    model_providers: &[String],
+    inference: &InferenceFailureContext,
 ) -> SandboxTaskObservation {
     match observation {
         SandboxTaskObservation::Failed {
@@ -800,7 +803,7 @@ fn attach_task_agent_failure_category(
             let category = if is_agent_start_failure(exit_code, stderr) {
                 TASK_AGENT_START_FAILURE
             } else {
-                task_failure_category(stderr, managed_inference, model_providers)
+                task_failure_category(stderr, inference)
             };
             let reason =
                 if reason == REQUIRED_OUTPUT_MISSING_FAILURE && category != TASK_TOOL_FAILURE {
@@ -832,7 +835,7 @@ fn attach_task_agent_failure_category(
             let reason = if reason == REQUIRED_OUTPUT_MISSING_FAILURE {
                 reason
             } else {
-                task_failure_category(stderr, managed_inference, model_providers).to_owned()
+                task_failure_category(stderr, inference).to_owned()
             };
             if retain_transcript {
                 SandboxTaskObservation::FailedWithTranscript {
@@ -1525,6 +1528,9 @@ pub struct OpenShellConnectionConfig {
     /// Namespace pinned into governed provider-control operations. It is paired with the bridge
     /// image and gateway origin so persisted operations can fail closed on rollout drift.
     pub bridge_runtime_namespace: Option<String>,
+    /// Configured model gateway endpoints. They only identify model requests in a failed agent's
+    /// error output.
+    pub inference_endpoints: Vec<String>,
 }
 
 #[cfg(feature = "runtime")]
@@ -2029,6 +2035,7 @@ pub struct OpenShellRuntime {
     bridge_gateway_version: Option<String>,
     runtime_class_name: String,
     bridge_runtime_namespace: Option<String>,
+    inference_endpoints: Vec<String>,
 }
 
 #[cfg(feature = "runtime")]
@@ -2077,9 +2084,18 @@ impl OpenShellRuntime {
             bridge_gateway_version: config.bridge_gateway_version,
             runtime_class_name: config.runtime_class_name,
             bridge_runtime_namespace: config.bridge_runtime_namespace,
+            inference_endpoints: config.inference_endpoints,
         };
         runtime.authenticated_client().await?;
         Ok(runtime)
+    }
+
+    fn inference_failure_context(&self, request: &SandboxTaskRequest) -> InferenceFailureContext {
+        InferenceFailureContext {
+            managed: request_uses_managed_inference(request),
+            model_providers: request_model_providers(request),
+            endpoints: self.inference_endpoints.clone(),
+        }
     }
 
     async fn authenticated_client(&self) -> Result<OpenShellClient, PortError> {
@@ -3147,7 +3163,7 @@ impl SandboxTaskRuntime for OpenShellRuntime {
         }
         let execution_error = match executed {
             Ok(executed) => {
-                let model_providers = request_model_providers(request);
+                let inference = self.inference_failure_context(request);
                 return self
                     .observe_task(attempt_id, request)
                     .await
@@ -3161,8 +3177,7 @@ impl SandboxTaskRuntime for OpenShellRuntime {
                                 request.execution_class,
                                 request.diagnostics.execution_log,
                             ),
-                            request_uses_managed_inference(request),
-                            &model_providers,
+                            &inference,
                         )
                     });
             }
@@ -3297,7 +3312,7 @@ impl SandboxTaskRuntime for OpenShellRuntime {
                 })
             }
             "failed" => {
-                let model_providers = request_model_providers(request);
+                let inference = self.inference_failure_context(request);
                 let reason = if payload == b"transcript_too_large" {
                     format!(
                         "The execution log exceeded the {} MiB limit per stream.",
@@ -3307,11 +3322,7 @@ impl SandboxTaskRuntime for OpenShellRuntime {
                     let category_stderr = transcript
                         .as_ref()
                         .map(|transcript| transcript.stderr.as_slice());
-                    required_output_failure_reason(
-                        category_stderr,
-                        request_uses_managed_inference(request),
-                        &model_providers,
-                    )
+                    required_output_failure_reason(category_stderr, &inference)
                 } else {
                     transcript.as_ref().map_or_else(
                         || {
@@ -3319,12 +3330,7 @@ impl SandboxTaskRuntime for OpenShellRuntime {
                                 .to_owned()
                         },
                         |transcript| {
-                            task_failure_category(
-                                &transcript.stderr,
-                                request_uses_managed_inference(request),
-                                &model_providers,
-                            )
-                            .to_owned()
+                            task_failure_category(&transcript.stderr, &inference).to_owned()
                         },
                     )
                 };
@@ -3929,11 +3935,11 @@ mod tests {
     use super::validate_connections_bridge_archive;
     #[cfg(feature = "runtime")]
     use super::{
-        CONNECTIONS_BRIDGE_AGENT_TYPE, EGRESS_POLICY_RULE, INFERENCE_PROVIDER, OpaqueToken,
-        OpenShellConnectionConfig, OpenShellTaskLogMode, ProviderReconciliation,
-        STAGING_EXEC_STDIN_CHUNK_BYTES, SandboxDeleteClient, TOOL_PROVIDER, TaskProcessEventStream,
-        TaskProcessLaunchMode, TaskProcessLogContext, TaskProcessLogSink, TaskProcessStream,
-        WorkloadExchangeTokenProvider, WorkloadSourceCredential,
+        CONNECTIONS_BRIDGE_AGENT_TYPE, EGRESS_POLICY_RULE, INFERENCE_PROVIDER,
+        InferenceFailureContext, OpaqueToken, OpenShellConnectionConfig, OpenShellTaskLogMode,
+        ProviderReconciliation, STAGING_EXEC_STDIN_CHUNK_BYTES, SandboxDeleteClient, TOOL_PROVIDER,
+        TaskProcessEventStream, TaskProcessLaunchMode, TaskProcessLogContext, TaskProcessLogSink,
+        TaskProcessStream, WorkloadExchangeTokenProvider, WorkloadSourceCredential,
         attach_task_agent_failure_category, collect_task_process_stream, delete_owned_sandbox,
         deletion_names, egress_create_failure, egress_sandbox_policy,
         failed_output_archive_command, load_source_credential, output_archive_command,
@@ -4213,6 +4219,7 @@ mod tests {
             bridge_gateway_origin: None,
             bridge_gateway_version: None,
             bridge_runtime_namespace: None,
+            inference_endpoints: Vec::new(),
         }
     }
 
@@ -6253,9 +6260,26 @@ mod tests {
     }
 
     #[cfg(feature = "runtime")]
+    fn managed_inference_context(model_providers: &[&str]) -> InferenceFailureContext {
+        InferenceFailureContext {
+            managed: true,
+            model_providers: model_providers
+                .iter()
+                .map(|provider| (*provider).to_owned())
+                .collect(),
+            endpoints: Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "runtime")]
     #[test]
     fn task_agent_stderr_is_reduced_to_safe_categories() {
-        let model_providers = vec!["example-provider".to_owned()];
+        let stock = InferenceFailureContext::default();
+        let managed = managed_inference_context(&["example-provider"]);
+        let stock_with_providers = InferenceFailureContext {
+            managed: false,
+            ..managed.clone()
+        };
         assert_eq!(
             task_agent_failure_category(
                 b"steward-connections-bridge: bridge operation did not receive a valid MCP-GW response"
@@ -6345,21 +6369,19 @@ mod tests {
         assert_eq!(
             task_failure_category(
                 b"Error: MCP: example_search ({\"query\":\"status = open\"}) failed: bounded_request_required",
-                false,
-                &[],
+                &stock,
             ),
             TASK_TOOL_FAILURE
         );
         assert_eq!(
-            task_failure_category(b"MCP: request queued\nunrelated step failed", false, &[]),
+            task_failure_category(b"MCP: request queued\nunrelated step failed", &stock),
             "agent",
             "separate MCP and failure text must not manufacture a tool refusal"
         );
         assert_eq!(
             task_failure_category(
                 b"Error: MCP: example_search failed: bounded_request_required\nexample-provider error: incorrect api key provided",
-                true,
-                &model_providers,
+                &managed,
             ),
             "inference_key_rejected",
             "an admitted inference failure must take precedence over a tool-shaped line"
@@ -6376,8 +6398,7 @@ mod tests {
         assert_eq!(
             task_failure_category(
                 b"example-provider error: incorrect api key provided",
-                false,
-                &model_providers,
+                &stock_with_providers,
             ),
             "agent",
             "stock mode must preserve its existing failure category"
@@ -6385,38 +6406,28 @@ mod tests {
         assert_eq!(
             task_failure_category(
                 b"example-provider error: incorrect api key provided",
-                true,
-                &model_providers,
+                &managed,
             ),
             "inference_key_rejected"
         );
         assert_eq!(
-            task_failure_category(
-                b"example-provider error code: insufficient_quota",
-                true,
-                &model_providers,
-            ),
+            task_failure_category(b"example-provider error code: insufficient_quota", &managed,),
             "inference_budget_exhausted"
         );
         assert_eq!(
-            task_failure_category(
-                b"tool provider returned unauthorized status 401",
-                true,
-                &model_providers,
-            ),
+            task_failure_category(b"tool provider returned unauthorized status 401", &managed,),
             "authentication",
             "managed mode must not relabel unrelated tool authentication failures"
         );
         assert_eq!(
-            task_failure_category(b"jira: invalid api key", true, &model_providers),
+            task_failure_category(b"jira: invalid api key", &managed),
             "authentication",
             "managed mode must not relabel a tool provider's rejected key"
         );
         assert_eq!(
             task_failure_category(
                 b"example-provider request completed\njira: invalid api key\n",
-                true,
-                &model_providers,
+                &managed,
             ),
             "authentication",
             "an unrelated inference line must not relabel a later tool failure"
@@ -6424,8 +6435,7 @@ mod tests {
         assert_eq!(
             task_failure_category(
                 b"steward-connections-bridge: MCP-GW returned HTTP 401: example-provider invalid api key",
-                true,
-                &model_providers,
+                &managed,
             ),
             "bridge-gateway-http",
             "specific connection failures must win over inference-shaped text"
@@ -6473,11 +6483,15 @@ mod tests {
 
         let model_providers = request_model_providers(&request);
         assert_eq!(model_providers, ["example-provider"]);
+        let managed = InferenceFailureContext {
+            managed: true,
+            model_providers,
+            endpoints: Vec::new(),
+        };
         assert_eq!(
             task_failure_category(
                 b"example-provider error: incorrect api key provided",
-                true,
-                &model_providers,
+                &managed,
             ),
             "inference_key_rejected"
         );
@@ -6502,8 +6516,7 @@ mod tests {
                 b"ignored stdout",
                 b"steward-connections-bridge: bridge MCP-GW rejected runtime authorization",
                 false,
-                false,
-                &[],
+                &InferenceFailureContext::default(),
             ),
             SandboxTaskObservation::Failed {
                 adapter_observation_id: "attempt-a".to_owned(),
@@ -6525,8 +6538,7 @@ mod tests {
                 b"ignored stdout",
                 b"opaque stderr",
                 true,
-                false,
-                &[],
+                &InferenceFailureContext::default(),
             ),
             SandboxTaskObservation::FailedWithTranscript {
                 adapter_observation_id: "attempt-full".to_owned(),
@@ -6550,8 +6562,7 @@ mod tests {
                 b"ignored stdout",
                 b"opaque stderr",
                 false,
-                false,
-                &[],
+                &InferenceFailureContext::default(),
             ),
             SandboxTaskObservation::SucceededWithTranscript {
                 adapter_observation_id: "attempt-b".to_owned(),
@@ -6574,8 +6585,7 @@ mod tests {
                 b"stdout",
                 b"",
                 true,
-                false,
-                &[],
+                &InferenceFailureContext::default(),
             ),
             SandboxTaskObservation::FailedWithTranscript {
                 adapter_observation_id: "attempt-c".to_owned(),
@@ -6596,13 +6606,15 @@ mod tests {
         assert_eq!(
             required_output_failure_reason(
                 Some(b"Error: MCP: example_search failed: bounded_request_required"),
-                false,
-                &[],
+                &InferenceFailureContext::default(),
             ),
             TASK_TOOL_FAILURE
         );
         assert_eq!(
-            required_output_failure_reason(Some(b"ordinary agent output"), false, &[]),
+            required_output_failure_reason(
+                Some(b"ordinary agent output"),
+                &InferenceFailureContext::default()
+            ),
             super::REQUIRED_OUTPUT_MISSING_FAILURE
         );
         assert_eq!(
@@ -6616,8 +6628,7 @@ mod tests {
                 b"",
                 b"Error: MCP: example_search failed: bounded_request_required",
                 false,
-                false,
-                &[],
+                &InferenceFailureContext::default(),
             ),
             SandboxTaskObservation::Failed {
                 adapter_observation_id: "attempt-tool".to_owned(),
@@ -6636,8 +6647,7 @@ mod tests {
                 b"",
                 b"/bin/sh: 1: /sandbox/does-not-exist: not found\n",
                 false,
-                false,
-                &[],
+                &InferenceFailureContext::default(),
             ),
             SandboxTaskObservation::Failed {
                 adapter_observation_id: "attempt-start".to_owned(),

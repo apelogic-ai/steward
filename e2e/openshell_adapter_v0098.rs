@@ -74,6 +74,7 @@ fn valid_config() -> Result<OpenShellConnectionConfig, String> {
         bridge_gateway_origin: None,
         bridge_gateway_version: None,
         bridge_runtime_namespace: None,
+        inference_endpoints: Vec::new(),
     })
 }
 
