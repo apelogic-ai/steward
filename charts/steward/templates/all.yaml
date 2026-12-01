@@ -775,6 +775,10 @@ spec:
             - { name: STEWARD_LITELLM_SPEND_LOG_TIMEOUT_SECONDS, value: {{ $litellmSpendLogTimeoutSeconds | quote }} }
 {{- end }}
 {{- end }}
+{{- if eq .Values.inference.mode "managed" }}
+            - { name: STEWARD_TASK_INFERENCE_ENDPOINT, value: {{ .Values.config.apiserver.inferenceEndpoint | quote }} }
+            - { name: STEWARD_TASK_ANTHROPIC_INFERENCE_ENDPOINT, value: {{ .Values.config.apiserver.anthropicInferenceEndpoint | quote }} }
+{{- end }}
             - { name: STEWARD_OPENSHELL_ENDPOINT, value: {{ .Values.config.controller.openshellEndpoint | quote }} }
             - { name: STEWARD_OPENSHELL_SERVER_NAME, value: {{ .Values.config.controller.openshellServerName | quote }} }
 {{- if .Values.config.controller.openshellRuntimeClassName }}
