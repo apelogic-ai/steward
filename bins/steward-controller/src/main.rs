@@ -412,8 +412,12 @@ fn openshell_connection_config() -> Result<OpenShellConnectionConfig, io::Error>
             .transpose()?,
         bridge_image,
         bridge_artifact_trust_mode,
-        inference_endpoints: Vec::new(),
+        inference_endpoints: inference_endpoints(|name| env::var(name).ok()),
     })
+}
+
+fn inference_endpoints(_read: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    Vec::new()
 }
 
 fn connections_bridge_startup_log(artifact: &VerifiedConnectionsBridgeArtifact) -> String {
@@ -835,9 +839,9 @@ mod tests {
     use super::{
         DeploymentInferencePlane, GITHUB_ATTESTATION_TRUST_MODE, OPERATOR_PINNED_TRUST_MODE,
         TlsListener, bridge_gateway_origin_for_image, bridge_gateway_version_for_image,
-        connections_bridge_startup_log, decode_tls_material, openshell_task_log_mode,
-        parse_inference_mode, parse_litellm_spend_log_timeout, parse_runtime_controller_config,
-        rustls_crypto_provider, verify_bridge_image_provenance,
+        connections_bridge_startup_log, decode_tls_material, inference_endpoints,
+        openshell_task_log_mode, parse_inference_mode, parse_litellm_spend_log_timeout,
+        parse_runtime_controller_config, rustls_crypto_provider, verify_bridge_image_provenance,
         verify_connections_bridge_image_configuration,
     };
     use steward_adapter_litellm::{LiteLlmAdapter, LiteLlmConfig};
@@ -860,6 +864,19 @@ mod tests {
             OpenShellTaskLogMode::Full
         );
         Ok(())
+    }
+
+    #[test]
+    fn model_gateway_endpoints_are_optional_configuration() {
+        assert!(inference_endpoints(|_| None).is_empty());
+        assert!(inference_endpoints(|_| Some(String::new())).is_empty());
+        assert_eq!(
+            inference_endpoints(|name| Some(format!("https://{name}.example.test"))),
+            [
+                "https://STEWARD_TASK_INFERENCE_ENDPOINT.example.test",
+                "https://STEWARD_TASK_ANTHROPIC_INFERENCE_ENDPOINT.example.test",
+            ]
+        );
     }
 
     #[test]

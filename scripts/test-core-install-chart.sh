@@ -1091,4 +1091,20 @@ if ! grep -A1 -F 'name: STEWARD_LITELLM_SPEND_LOG_TIMEOUT_SECONDS' "${rendered}"
   exit 1
 fi
 
+helm_template "${governed_inputs[@]}" \
+  --set-string config.mint.issuer=https://mint.example.test \
+  --set-string config.mint.spiffeTrustDomain=customer.example.test \
+  --set-string config.mint.openshellNamespace=customer-openshell \
+  --set-string config.apiserver.anthropicInferenceEndpoint=https://messages.example.test \
+  --show-only templates/all.yaml > "${rendered}"
+controller_environment="$(awk '/^        - name: controller$/ { found = 1 } found && /^---$/ { exit } found' "${rendered}")"
+for expected in \
+  'name: STEWARD_TASK_INFERENCE_ENDPOINT, value: "https://inference.example.test/v1/responses"' \
+  'name: STEWARD_TASK_ANTHROPIC_INFERENCE_ENDPOINT, value: "https://messages.example.test"'; do
+  if ! grep -qF "${expected}" <<<"${controller_environment}"; then
+    echo "the controller must receive the configured model gateway endpoint: ${expected}" >&2
+    exit 1
+  fi
+done
+
 echo 'core-only chart dependency boundary passed'

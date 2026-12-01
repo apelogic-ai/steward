@@ -6443,6 +6443,311 @@ mod tests {
     }
 
     #[cfg(feature = "runtime")]
+    fn model_gateway_context() -> InferenceFailureContext {
+        InferenceFailureContext {
+            endpoints: vec!["https://models.example.test/v1/responses".to_owned()],
+            ..managed_inference_context(&["example-provider"])
+        }
+    }
+
+    #[cfg(feature = "runtime")]
+    #[test]
+    fn an_interrupted_model_gateway_redirect_is_reported_as_unreachable_inference() {
+        let gateway = model_gateway_context();
+        let stderr = concat!(
+            "ERROR: Reconnecting... 1/2\n",
+            "ERROR: Reconnecting... 2/2\n",
+            "ERROR: stream disconnected before completion: error following redirect for url ",
+            "(https://models.example.test/v1/responses)\n",
+        )
+        .as_bytes();
+        assert_eq!(
+            task_failure_category(stderr, &gateway),
+            "inference_unreachable"
+        );
+        assert_eq!(
+            attach_task_agent_failure_category(
+                SandboxTaskObservation::Failed {
+                    adapter_observation_id: "attempt-unreachable".to_owned(),
+                    reason: "raw failure".to_owned(),
+                    output: None,
+                },
+                1,
+                b"",
+                stderr,
+                false,
+                &gateway,
+            ),
+            SandboxTaskObservation::Failed {
+                adapter_observation_id: "attempt-unreachable".to_owned(),
+                reason: "inference_unreachable".to_owned(),
+                output: None,
+            }
+        );
+        let mut followed_by_notices =
+            b"warning: Model metadata not found; using defaults\n".to_vec();
+        followed_by_notices.extend_from_slice(stderr);
+        followed_by_notices.extend_from_slice(b"Warning: no last agent message\n");
+        assert_eq!(
+            task_failure_category(&followed_by_notices, &gateway),
+            "inference_unreachable",
+            "an earlier model notice must not hide the later transport error"
+        );
+    }
+
+    #[cfg(feature = "runtime")]
+    #[test]
+    fn every_transport_failure_of_a_model_request_is_unreachable_inference() {
+        let gateway = model_gateway_context();
+        for failure in [
+            "connection refused (os error 111)",
+            "ECONNREFUSED",
+            "connection reset by peer",
+            "ECONNRESET",
+            "connection closed before message completed",
+            "connection aborted",
+            "connection error",
+            "failed to connect",
+            "unable to connect",
+            "could not connect",
+            "error sending request",
+            "socket hang up",
+            "broken pipe",
+            "unexpected EOF",
+            "network is unreachable",
+            "no route to host",
+            "ENETUNREACH",
+            "EHOSTUNREACH",
+            "dns error: lookup failed",
+            "failed to lookup address information",
+            "could not resolve host",
+            "Name or service not known",
+            "no such host",
+            "temporary failure in name resolution",
+            "getaddrinfo ENOTFOUND",
+            "EAI_AGAIN",
+            "operation timed out",
+            "ETIMEDOUT",
+            "connection timeout",
+            "request timeout",
+            "read timeout",
+            "context deadline exceeded",
+            "TLS handshake failure",
+            "SSL handshake failure",
+            "invalid peer certificate: UnknownIssuer",
+            "certificate verify failed",
+            "certificate has expired",
+            "self-signed certificate in certificate chain",
+            "self signed certificate",
+            "unable to verify the first certificate",
+            "unable to get local issuer certificate",
+            "certificate signed by unknown authority",
+            "error following redirect",
+            "too many redirects",
+            "unexpected redirect",
+            "stream disconnected before completion",
+            "stream closed before completion",
+        ] {
+            for stderr in [
+                format!("ERROR: {failure} (https://models.example.test/v1/responses)"),
+                format!("ERROR: {failure}: models.example.test:443"),
+                format!("example-provider error: {failure}"),
+                format!("model: model-x\nERROR: inference request: {failure}\n"),
+            ] {
+                assert_eq!(
+                    task_failure_category(stderr.as_bytes(), &gateway),
+                    "inference_unreachable",
+                    "{stderr}"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "runtime")]
+    #[test]
+    fn the_model_gateway_comes_from_configuration() {
+        for (endpoint, line) in [
+            (
+                "http://gateway-x.example.test:4000",
+                "connection refused: http://gateway-x.example.test:4000/v1/messages",
+            ),
+            (
+                "https://203.0.113.7/v1/responses",
+                "connection refused: https://203.0.113.7/v1/responses",
+            ),
+            (
+                "https://Shared.example.test/models/v1/responses",
+                "connection refused: https://shared.example.test/models/v1/responses",
+            ),
+        ] {
+            let configured = InferenceFailureContext {
+                managed: true,
+                model_providers: Vec::new(),
+                endpoints: vec!["not a url".to_owned(), endpoint.to_owned()],
+            };
+            assert_eq!(
+                task_failure_category(line.as_bytes(), &configured),
+                "inference_unreachable",
+                "{line}"
+            );
+            assert_eq!(
+                task_failure_category(
+                    line.as_bytes(),
+                    &InferenceFailureContext {
+                        endpoints: Vec::new(),
+                        ..configured
+                    }
+                ),
+                "network",
+                "an address that is not configured must not be treated as the model gateway"
+            );
+        }
+    }
+
+    #[cfg(feature = "runtime")]
+    #[test]
+    fn unreachable_inference_never_replaces_another_failure() {
+        let gateway = model_gateway_context();
+        const FIELD: &str = "ERROR: stream disconnected before completion: error following redirect for url (https://models.example.test/v1/responses)";
+        for (stderr, expected, why) in [
+            (
+                "ERROR: error sending request for url (https://tickets.example.test/api)".to_owned(),
+                "network",
+                "a transport error that does not concern inference",
+            ),
+            (
+                "ERROR: connection reset by peer".to_owned(),
+                "network",
+                "a transport error that names no endpoint",
+            ),
+            (
+                "ERROR: connection refused: https://models.example.test.example.org/v1/responses"
+                    .to_owned(),
+                "network",
+                "a host that only starts with the gateway host",
+            ),
+            (
+                "ERROR: connection refused: https://other-models.example.test/v1/responses"
+                    .to_owned(),
+                "network",
+                "a host that only ends with the gateway host",
+            ),
+            (
+                "ERROR: connection refused: https://models.example.test/cli/run".to_owned(),
+                "network",
+                "another service on the gateway's host",
+            ),
+            (
+                "ERROR: connection refused: https://models.example.test/v1/responses-export"
+                    .to_owned(),
+                "network",
+                "a path that only starts with the gateway path",
+            ),
+            (
+                "MCP client failed to start: error sending request for models.example.test"
+                    .to_owned(),
+                "network",
+                "a tool transport on the gateway's host",
+            ),
+            (
+                "https://models.example.test/v1/responses completed\nERROR: connection refused"
+                    .to_owned(),
+                "network",
+                "an inference line and an unrelated transport line",
+            ),
+            (
+                "ERROR: Reconnecting... 1/5 (stream disconnected before completion: https://models.example.test/v1/responses)\nstep failed"
+                    .to_owned(),
+                "network",
+                "a disconnect that the agent recovered from",
+            ),
+            (
+                "request to models.example.test failed: connection reset, retrying in 2s\nstep failed"
+                    .to_owned(),
+                "network",
+                "a request that the agent retried",
+            ),
+            (
+                "ERROR: https://models.example.test/v1/responses returned status 500".to_owned(),
+                "agent",
+                "a gateway that answered",
+            ),
+            (
+                format!("{FIELD}\nERROR: model model-x not found"),
+                "model",
+                "a later model error",
+            ),
+            (
+                format!("Error: MCP: example_search failed: refused\n{FIELD}"),
+                TASK_TOOL_FAILURE,
+                "a tool failure",
+            ),
+            (
+                format!("steward-connections-bridge: MCP-GW transport is unavailable\n{FIELD}"),
+                "bridge-gateway-transport",
+                "a connections failure",
+            ),
+            (
+                "steward-connections-bridge: inference connection refused".to_owned(),
+                "network",
+                "an uncategorized connections failure",
+            ),
+            (format!("policy denied\n{FIELD}"), "policy", "a policy failure"),
+            (
+                format!("jira: invalid api key\n{FIELD}"),
+                "authentication",
+                "an authentication failure",
+            ),
+            (
+                format!("failed to load configuration\n{FIELD}"),
+                "configuration",
+                "a configuration failure",
+            ),
+            (
+                format!("unexpected argument\n{FIELD}"),
+                "cli-usage",
+                "a command line failure",
+            ),
+            (
+                format!("{FIELD}\nexample-provider error: incorrect api key provided"),
+                "inference_key_rejected",
+                "a rejected key",
+            ),
+            (
+                format!("{FIELD}\nexample-provider error: status 401"),
+                "inference_key_rejected",
+                "a rejected key status",
+            ),
+            (
+                format!("{FIELD}\nexample-provider error: budget exceeded"),
+                "inference_budget_exhausted",
+                "an exhausted budget",
+            ),
+        ] {
+            assert_eq!(
+                task_failure_category(stderr.as_bytes(), &gateway),
+                expected,
+                "{why} must keep its category: {stderr}"
+            );
+        }
+        assert_eq!(
+            task_failure_category(
+                FIELD.as_bytes(),
+                &InferenceFailureContext {
+                    managed: false,
+                    ..gateway.clone()
+                }
+            ),
+            "network",
+            "stock mode must preserve its existing failure category"
+        );
+        assert_eq!(
+            required_output_failure_reason(Some(FIELD.as_bytes()), &gateway),
+            super::REQUIRED_OUTPUT_MISSING_FAILURE
+        );
+    }
+
+    #[cfg(feature = "runtime")]
     #[test]
     fn historical_binding_uses_the_admitted_model_provider_for_failure_classification() {
         let request = SandboxTaskRequest {

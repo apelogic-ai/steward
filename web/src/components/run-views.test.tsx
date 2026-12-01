@@ -223,11 +223,13 @@ test("run details show pinned Git and skipped submodule workspace evidence", () 
   expect(html).toContain("Details");
 });
 
-test("managed inference failures direct the user to replace the saved key", () => {
+test("managed inference failures tell the user what to do next", () => {
   expect(inferenceFailureGuidance("inference-key-rejected"))
     .toContain("Replace it in Connections");
   expect(inferenceFailureGuidance("inference-budget-exhausted"))
     .toContain("Replace it in Connections");
+  expect(inferenceFailureGuidance("inference-unreachable"))
+    .toBe("The coding agent could not reach the model service. Try again, or ask an administrator to check the model service connection.");
   expect(inferenceFailureGuidance("agent")).toBeNull();
 });
 

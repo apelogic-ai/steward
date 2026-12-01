@@ -3267,6 +3267,18 @@ mod tests {
     type GithubRerunQuery = (String, String, String, u32);
 
     #[test]
+    fn inference_failures_have_bounded_public_categories() {
+        for (reason, category) in [
+            ("inference_key_rejected", "inference-key-rejected"),
+            ("inference_budget_exhausted", "inference-budget-exhausted"),
+            ("inference_unreachable", "inference-unreachable"),
+            ("inference_unreachable_suffix", "execution-failed"),
+        ] {
+            assert_eq!(bounded_task_error_category(Some(reason)), Some(category));
+        }
+    }
+
+    #[test]
     fn start_and_tool_failures_have_bounded_public_presentations() {
         let start_reason = "This run could not start its coding agent. Try again or ask an administrator to check the installation.";
         assert_eq!(
