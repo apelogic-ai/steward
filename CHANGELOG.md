@@ -24,6 +24,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   identical binaries or digests. The release workflow does not pass
   `RELEASE_COMMIT` yet, so released images show `dev` until it does (#699).
   No migration, CRD or chart change.
+- The repository now runs a security scan (`.github/workflows/security-scan.yml`)
+  on every push to `main`, every 30 minutes, and on demand. It checks both Cargo
+  lockfiles (`Cargo.lock` and `e2e/Cargo.lock`) with `cargo deny check advisories`
+  and the web app's `bun.lock` with `bun audit`, and keeps one GitHub issue per
+  advisory, labelled `security` and `severity:<level>`, titled
+  `[security] <advisory id> <crate or package>: <summary>`. It opens the issue,
+  keeps it current, and closes it when a scan no longer finds the advisory.
+  Advisories that `deny.toml` ignores are listed in the run log as ignored and
+  get no issue. Pull requests run the scan as a dry run that changes no issues.
+  Severity comes from the advisory's CVSS 3.x score; an advisory without one is
+  labelled `severity:unknown`, or, for npm advisories, gets the advisory's own
+  rating. Repository and CI tooling only; nothing in the released product changes.
 
 ### Fixed
 

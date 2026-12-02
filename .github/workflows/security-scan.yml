@@ -1,0 +1,109 @@
+name: Security scan
+
+# Scans both Cargo lockfiles (cargo deny, with deny.toml's ignore list) and the web app's bun.lock
+# (bun audit) for vulnerable dependencies, and keeps one issue per advisory: opens it, keeps it
+# current, and closes it once a scan no longer finds the advisory. Advisories deny.toml ignores are
+# reported as ignored and get no issue. Pull requests run the scan as a dry run that prints the plan
+# and changes no issues.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Runs that change issues never overlap, so a push and the schedule can't both open the same issue.
+concurrency:
+  group: security-scan-${{ github.event_name == 'pull_request' && github.ref || 'sync' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: security scan / script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Node runtime
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: Test the issue sync script
+        run: node --test .github/scripts/security-issues.test.mjs
+
+  scan:
+    name: security scan / sync issues
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # With no argument, rustup installs the toolchain rust-toolchain.toml names.
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - name: Install pinned cargo-deny
+        uses: ./.github/actions/setup-tools
+        with:
+          gate-tools: "true"
+
+      - name: Install pinned Node runtime
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: Install pinned Bun runtime
+        uses: oven-sh/setup-bun@ecf28ddc73e819eb6fa29df6b34ef8921c743461 # v2.1.3
+        with:
+          bun-version-file: .bun-version
+
+      # cargo deny exits non-zero when it finds an advisory. The sync script refuses output that has no
+      # summary record, so a run that failed to finish fails the job instead of closing issues.
+      - name: Scan Cargo lockfiles with cargo deny
+        run: |
+          scan() {
+            cargo deny --log-level info --manifest-path "$1" --config deny.toml \
+              --format json check advisories 2>"$2" >/dev/null \
+              || echo "cargo deny exited with $? for $1"
+          }
+          scan Cargo.toml cargo-deny.jsonl
+          scan e2e/Cargo.toml cargo-deny-e2e.jsonl
+
+      # Exit code 1 means advisories were found; anything else but 0 is a scanner error.
+      - name: Scan bun.lock with bun audit
+        run: |
+          set +e
+          bun audit --json > bun-audit.json
+          code=$?
+          set -e
+          if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+            echo "::error::bun audit failed with exit code $code"
+            exit "$code"
+          fi
+
+      - name: Sync security issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' }}
+        run: |
+          node .github/scripts/security-issues.mjs --deny-config deny.toml \
+            --cargo-deny Cargo.lock=cargo-deny.jsonl \
+            --cargo-deny e2e/Cargo.lock=cargo-deny-e2e.jsonl \
+            --bun-audit bun.lock=bun-audit.json
