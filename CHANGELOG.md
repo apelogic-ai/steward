@@ -62,7 +62,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   waits for the pull request's checks. It never merges, never changes `deny.toml`
   or other ignore lists, and stops with a comment when no fixed version exists or
   the fix needs code changes. It has no owner and runs on its roles; its messages
-  are recorded on the run, not sent. A run with nothing to fix records no message. Repository tooling only; nothing in the
+  are posted to the Slack channel `#test` by the reviewer role when a fix is ready or the flow stops. A run
+  with nothing to fix says nothing. Repository tooling only; nothing in the
   released product changes.
 
 ### Fixed
