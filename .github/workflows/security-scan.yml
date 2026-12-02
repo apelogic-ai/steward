@@ -30,11 +30,11 @@ jobs:
       && (github.ref != 'refs/heads/main' || github.event_name == 'pull_request')
     permissions:
       contents: read
-    uses: apelogic-ai/steward-run/.github/workflows/security-scan.yml@6530c08342cacec9710c89f2deabf2e828300656
+    uses: apelogic-ai/steward-run/.github/workflows/security-scan.yml@b67dbeda121f50cd567564e65711deb5fd29db16
     with:
       repository: apelogic-ai/steward
       mode: plan
-      scan-ref: 6530c08342cacec9710c89f2deabf2e828300656
+      scan-ref: b67dbeda121f50cd567564e65711deb5fd29db16
       cargo-manifests: |
         Cargo.toml
         e2e/Cargo.toml
@@ -50,11 +50,11 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: apelogic-ai/steward-run/.github/workflows/security-scan.yml@6530c08342cacec9710c89f2deabf2e828300656
+    uses: apelogic-ai/steward-run/.github/workflows/security-scan.yml@b67dbeda121f50cd567564e65711deb5fd29db16
     with:
       repository: apelogic-ai/steward
       mode: sync
-      scan-ref: 6530c08342cacec9710c89f2deabf2e828300656
+      scan-ref: b67dbeda121f50cd567564e65711deb5fd29db16
       cargo-manifests: |
         Cargo.toml
         e2e/Cargo.toml
