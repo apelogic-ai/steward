@@ -51,6 +51,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Severity comes from the CVSS 3.x base score, computed from the advisory's
     vector. Without one, a Rust advisory is `severity:unknown` and a web
     advisory keeps its own rating.
+  - The scan is the shared reusable workflow in `apelogic-ai/steward-run`
+    (`.github/workflows/security-scan.yml`), called at a pinned commit; the
+    repository keeps only the caller. It renders issues exactly as before, so
+    the switch opens, edits and closes nothing.
   Repository and CI tooling only; nothing in the released product changes.
 
 - The repository now carries a HyperShell flow, `.hypershell/flows/cve-fix.yaml`,
