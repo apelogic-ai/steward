@@ -3,8 +3,8 @@ name: Security scan
 # Scans both Cargo lockfiles (cargo deny, with deny.toml's ignore list) and the web app's bun.lock
 # (bun audit) for vulnerable dependencies, and keeps one issue per advisory: opens it, keeps it
 # current, and closes it once a scan no longer finds the advisory. Advisories deny.toml ignores are
-# reported as ignored and get no issue. Pull requests run the scan as a dry run that prints the plan
-# and changes no issues.
+# reported as ignored and get no issue. Runs on any ref but main (pull requests, manual runs on a
+# branch) are dry runs that print the plan and change no issues.
 
 on:
   push:
@@ -101,7 +101,8 @@ jobs:
       - name: Sync security issues
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          DRY_RUN: ${{ github.event_name == 'pull_request' }}
+          # Only main changes issues; pull requests and manual runs on other branches print the plan.
+          DRY_RUN: ${{ github.ref != 'refs/heads/main' }}
         run: |
           node .github/scripts/security-issues.mjs --deny-config deny.toml \
             --cargo-deny Cargo.lock=cargo-deny.jsonl \

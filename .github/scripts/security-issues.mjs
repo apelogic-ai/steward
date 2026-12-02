@@ -11,7 +11,8 @@ import { parseArgs } from "node:util";
 
 const SECURITY_LABEL = "security";
 const SEVERITIES = ["critical", "high", "medium", "low", "unknown"];
-const MARKER = /<!-- security-advisory: ([A-Za-z0-9-]+) -->/u;
+// The marker names the advisory and the package: one advisory can affect several packages.
+const MARKER = /<!-- security-advisory: ([A-Za-z0-9-]+ [@A-Za-z0-9._/-]+) -->/u;
 
 const compare = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 const unique = (values) => [...new Set(values)];
@@ -125,8 +126,11 @@ const NPM_SEVERITIES = { critical: "critical", high: "high", moderate: "medium",
 
 /** One finding per advisory and package in `bun audit --json` output (the npm advisory format). */
 export function parseBunAudit(output, lockfile) {
-  if (!output || typeof output !== "object" || Array.isArray(output)) {
-    throw new Error(`bun audit output for ${lockfile} is not a JSON object`);
+  const isAdvisory = (advisory) => advisory && typeof advisory === "object"
+    && (typeof advisory.url === "string" || typeof advisory.id === "number");
+  if (!output || typeof output !== "object" || Array.isArray(output)
+    || !Object.values(output).every((advisories) => Array.isArray(advisories) && advisories.every(isAdvisory))) {
+    throw new Error(`bun audit output for ${lockfile} is not bun audit advisories`);
   }
   const groups = new Map();
   for (const [packageName, advisories] of Object.entries(output)) {
@@ -141,8 +145,14 @@ export function parseBunAudit(output, lockfile) {
   const findings = [...groups.values()].map(({ id, packageName, advisories }) => {
     const [first] = advisories;
     const ranges = unique(advisories.map((advisory) => advisory.vulnerable_versions).filter(Boolean));
-    const fixed = unique(ranges.map((range) => /(?:^|\s)<(?!=)\s*(\S+)\s*$/u.exec(range)?.[1]).filter(Boolean));
-    const scored = severityLabel(Math.max(...advisories.map((advisory) => Number(advisory.cvss?.score) || 0)));
+    // "<X" means X is fixed; "<=X" means a release after X is, without naming it.
+    const fixed = unique(ranges.map((range) => {
+      const [, inclusive, version] = /(?:^|\s)<(=?)\s*(\S+)\s*$/u.exec(range) ?? [];
+      if (!version) return null;
+      return inclusive ? `a release after ${version}` : version;
+    }).filter(Boolean));
+    // The score is computed from the CVSS 3.x vector, like the Rust advisories; without one, the advisory's own rating.
+    const scored = severityLabel(Math.max(0, ...advisories.map((advisory) => cvssBaseScore(advisory.cvss?.vectorString) ?? 0)));
     return {
       id,
       aliases: [],
@@ -188,7 +198,7 @@ export function issueTitle(finding) {
 export function issueBody(finding, sha) {
   const versionLabel = finding.ecosystem === "npm" ? "Affected versions in" : "Version in";
   return [
-    `<!-- security-advisory: ${finding.id} -->`,
+    `<!-- security-advisory: ${finding.id} ${finding.packageName} -->`,
     `The security scan found **${finding.id}** in \`${finding.packageName}\` (${finding.ecosystem}).`,
     "",
     `- Severity: ${finding.severity}`,
@@ -209,22 +219,26 @@ export function markerOf(body) {
 }
 
 const labelNames = (labels) => (labels ?? []).map((label) => (typeof label === "string" ? label : label.name));
+const sameLabels = (left, right) => JSON.stringify([...left].sort(compare)) === JSON.stringify([...right].sort(compare));
+// Only issues the scan itself opened (through the workflow's token, a bot account) are ever edited or closed.
+const openedByScan = (issue) => issue?.user?.type === "Bot";
+const findingKey = (finding) => `${finding.id} ${finding.packageName}`;
 
 /** The issue changes that make the open security issues match the scan's findings. */
 export function plan(findings, openIssues, sha) {
   const byAdvisory = new Map();
   for (const issue of openIssues) {
-    const id = markerOf(issue.body);
-    if (id && !byAdvisory.has(id)) byAdvisory.set(id, issue);
+    const key = openedByScan(issue) ? markerOf(issue.body) : null;
+    if (key && !byAdvisory.has(key)) byAdvisory.set(key, issue);
   }
   const changes = { create: [], update: [], close: [] };
   const found = new Set();
   for (const finding of findings) {
-    found.add(finding.id);
+    found.add(findingKey(finding));
     const title = issueTitle(finding);
     const body = issueBody(finding, sha);
     const severityLabelName = `severity:${finding.severity}`;
-    const issue = byAdvisory.get(finding.id);
+    const issue = byAdvisory.get(findingKey(finding));
     if (!issue) {
       changes.create.push({ id: finding.id, title, body, labels: [SECURITY_LABEL, severityLabelName] });
       continue;
@@ -235,12 +249,12 @@ export function plan(findings, openIssues, sha) {
     // The scan commit changes every run; only the advisory facts decide whether to edit the issue.
     const facts = (text) => (text ?? "").split("\n").filter((line) => !line.startsWith("- Found by the scan of")).join("\n");
     if (issue.title !== title || facts(issue.body) !== facts(body)
-      || JSON.stringify(current) !== JSON.stringify(labels)) {
+      || !sameLabels(current, labels)) {
       changes.update.push({ number: issue.number, id: finding.id, title, body, labels });
     }
   }
-  for (const [id, issue] of byAdvisory) {
-    if (!found.has(id)) changes.close.push({ number: issue.number, id });
+  for (const [key, issue] of byAdvisory) {
+    if (!found.has(key)) changes.close.push({ number: issue.number, id: key.split(" ")[0] });
   }
   return changes;
 }
@@ -322,9 +336,10 @@ async function main(argv) {
   await ensureLabels();
   for (const { title, body, labels } of changes.create) await github("POST", "/issues", { title, body, labels });
   for (const { number, title, body, labels } of changes.update) await github("PATCH", `/issues/${number}`, { title, body, labels });
+  // Close first: a run that fails between the two calls then leaves no repeated comment behind.
   for (const { number } of changes.close) {
-    await github("POST", `/issues/${number}/comments`, { body: `The security scan of ${sha} no longer finds this advisory.` });
     await github("PATCH", `/issues/${number}`, { state: "closed", state_reason: "completed" });
+    await github("POST", `/issues/${number}/comments`, { body: `The security scan of ${sha} no longer finds this advisory.` });
   }
 }
 

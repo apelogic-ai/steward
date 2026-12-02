@@ -29,7 +29,7 @@ const findingById = (id) => scan().findings.find((finding) => finding.id === id)
 const SHA = "a".repeat(40);
 const issueFor = (finding, number, overrides = {}) => ({
   number, state: "open", title: issueTitle(finding), body: issueBody(finding, SHA),
-  labels: ["security", `severity:${finding.severity}`], ...overrides,
+  labels: ["security", `severity:${finding.severity}`], user: { login: "github-actions[bot]", type: "Bot" }, ...overrides,
 });
 
 describe("reading deny.toml", () => {
@@ -120,18 +120,34 @@ describe("reading bun audit", () => {
     assert.equal(brace.url, "https://github.com/advisories/GHSA-6j4f-fj2g-mc7p");
   });
 
-  it("uses the advisory's own severity when it has no CVSS score, and no fixed version for an open range", () => {
+  it("uses the advisory's own severity when it has no CVSS score", () => {
     const findings = parseBunAudit(JSON.parse(fixture("bun-audit.json")), "bun.lock");
     const crossSpawn = findings.find(({ packageName }) => packageName === "cross-spawn");
     assert.equal(crossSpawn.severity, "critical");
     assert.equal(crossSpawn.fixedVersion, "7.1.0");
     const next = findings.find(({ packageName }) => packageName === "next");
     assert.equal(next.severity, "medium");
-    assert.equal(next.fixedVersion, "");
+    assert.equal(next.fixedVersion, "a release after 16.4.4");
   });
 
   it("reads a clean audit", () => {
     assert.deepEqual(parseBunAudit({}, "bun.lock"), []);
+  });
+
+  it("refuses an answer that isn't advisories, so a registry error can't close every web issue", () => {
+    for (const output of [null, [], "text", { error: "weird" }, { acme: [{ title: "no url or id" }] }, { acme: ["text"] }]) {
+      assert.throws(() => parseBunAudit(output, "bun.lock"), /not bun audit advisories/u, JSON.stringify(output));
+    }
+  });
+
+  it("says a fix exists after the last affected version when the range has an inclusive upper bound", () => {
+    const findings = parseBunAudit({ acme: [
+      { id: 1, url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc", title: "t", severity: "high", vulnerable_versions: ">=1.0.0 <=1.4.4" },
+      { id: 2, url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc", title: "t", severity: "high", vulnerable_versions: "<0.9.2" },
+      { id: 3, url: "https://github.com/advisories/GHSA-dddd-eeee-ffff", title: "t", severity: "high", vulnerable_versions: ">=0.0.0" },
+    ] }, "bun.lock");
+    assert.equal(findings[0].fixedVersion, "a release after 1.4.4, 0.9.2");
+    assert.equal(findings[1].fixedVersion, "");
   });
 });
 
@@ -203,7 +219,7 @@ describe("issue text", () => {
     assert.equal(issueTitle(finding),
       "[security] RUSTSEC-2026-0285 rustls: TLS 1.3 handshake messages incorrectly accepted across encryption level boundaries");
     const body = issueBody(finding, SHA);
-    assert.equal(markerOf(body), "RUSTSEC-2026-0285");
+    assert.equal(markerOf(body), "RUSTSEC-2026-0285 rustls");
     for (const text of ["`rustls`", "Severity: medium", "Fixed in: 0.23.45", "`e2e/Cargo.lock`: 0.23.43",
       "CVE-2026-123613", "https://rustsec.org/advisories/RUSTSEC-2026-0285", SHA]) {
       assert.ok(body.includes(text), `body includes ${text}`);
@@ -211,7 +227,13 @@ describe("issue text", () => {
   });
 
   it("says so when no fixed version is published", () => {
-    assert.ok(issueBody(findingById("GHSA-mfr8-8qww-v76h"), SHA).includes("Fixed in: no fixed version published yet"));
+    const finding = { ...findingById("RUSTSEC-2026-0285"), fixedVersion: "" };
+    assert.ok(issueBody(finding, SHA).includes("Fixed in: no fixed version published yet"));
+  });
+
+  it("keeps the package in the marker, including scoped npm names", () => {
+    const finding = { ...findingById("GHSA-mfr8-8qww-v76h"), packageName: "@acme/web-kit.js" };
+    assert.equal(markerOf(issueBody(finding, SHA)), "GHSA-mfr8-8qww-v76h @acme/web-kit.js");
   });
 
   it("keeps a long title under GitHub's limit", () => {
@@ -265,8 +287,34 @@ describe("planning issue changes", () => {
     assert.deepEqual(changes.update, []);
   });
 
+  it("keeps one issue per package when one advisory covers two packages, over repeated runs", () => {
+    const base = findingById("GHSA-mfr8-8qww-v76h");
+    const pair = [base, { ...base, packageName: "next-kit" }];
+    const first = plan(pair, [], SHA);
+    assert.equal(first.create.length, 2);
+    const open = first.create.map(({ title, body, labels }, index) => ({
+      number: index + 1, state: "open", title, body, labels, user: { login: "github-actions[bot]", type: "Bot" },
+    }));
+    assert.deepEqual(plan(pair, open, SHA), { create: [], update: [], close: [] });
+    assert.deepEqual(plan([base], open, SHA).close.map(({ number }) => number), [2]);
+  });
+
+  it("doesn't edit an issue whose labels only come back in another order", () => {
+    const finding = findingById("RUSTSEC-2026-0414");
+    const issue = issueFor(finding, 3, { labels: ["bug", { name: "severity:high" }, "security"] });
+    assert.deepEqual(plan([finding], [issue], SHA), { create: [], update: [], close: [] });
+  });
+
+  it("never closes or edits an issue a person opened, even with a copied marker", () => {
+    const finding = findingById("RUSTSEC-2026-0414");
+    const copied = issueFor(finding, 4, { title: "copied", user: { login: "alice", type: "User" } });
+    const changes = plan([], [copied], SHA);
+    assert.deepEqual(changes, { create: [], update: [], close: [] });
+    assert.equal(plan([finding], [copied], SHA).create.length, 1);
+  });
+
   it("closes the issue of an advisory that deny.toml starts ignoring", () => {
-    const issue = issueFor({ ...findingById("RUSTSEC-2026-0285"), id: "RUSTSEC-2026-0387" }, 5);
+    const issue = issueFor({ ...findingById("RUSTSEC-2026-0285"), id: "RUSTSEC-2026-0387", packageName: "crypto-bigint" }, 5);
     assert.deepEqual(plan(scan().findings, [issue], SHA).close.map(({ number }) => number), [5]);
   });
 

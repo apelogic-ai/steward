@@ -28,14 +28,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   on every push to `main`, every 30 minutes, and on demand. It checks both Cargo
   lockfiles (`Cargo.lock` and `e2e/Cargo.lock`) with `cargo deny check advisories`
   and the web app's `bun.lock` with `bun audit`, and keeps one GitHub issue per
-  advisory, labelled `security` and `severity:<level>`, titled
+  advisory and package, labelled `security` and `severity:<level>`, titled
   `[security] <advisory id> <crate or package>: <summary>`. It opens the issue,
   keeps it current, and closes it when a scan no longer finds the advisory.
-  Advisories that `deny.toml` ignores are listed in the run log as ignored and
-  get no issue. Pull requests run the scan as a dry run that changes no issues.
-  Severity comes from the advisory's CVSS 3.x score; an advisory without one is
-  labelled `severity:unknown`, or, for npm advisories, gets the advisory's own
-  rating. Repository and CI tooling only; nothing in the released product changes.
+  What maintainers should know:
+  - Only runs on `main` change issues; pull requests and manual runs on another
+    branch are dry runs that print the plan.
+  - The first run creates the labels `security` and
+    `severity:critical|high|medium|low|unknown` if they are missing.
+  - Each run resets the title, body and `security`/`severity:*` labels of the
+    issues it opened, so edits to those are reverted; other labels are kept.
+    The scan only edits or closes issues its own bot account opened.
+  - Closing a scan issue by hand does not silence the advisory: the next run
+    opens a new issue. Removing the `security` label has the same effect,
+    because the scan only reads issues with that label. A Rust advisory is
+    silenced only through the `deny.toml` ignore list, which the run log
+    reports as "ignored"; there is no way to silence a web advisory yet.
+  - Unmaintained and unsound notices that `cargo deny` fails on also open issues.
+  - Severity comes from the CVSS 3.x base score, computed from the advisory's
+    vector. Without one, a Rust advisory is `severity:unknown` and a web
+    advisory keeps its own rating.
+  Repository and CI tooling only; nothing in the released product changes.
 
 ### Fixed
 
