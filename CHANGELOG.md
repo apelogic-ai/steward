@@ -35,6 +35,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Only runs on `main` change issues, in the `sync` job, the only one allowed to
     write issues. Pull requests and manual runs on another branch run the `plan`
     job, with a read-only token, which prints what it would change.
+  - The scan runs only in this repository; mirrors and forks that copy its
+    workflows don't run it.
   - The first run creates the labels `security` and
     `severity:critical|high|medium|low|unknown` if they are missing.
   - Each run resets the title, body and `security`/`severity:*` labels of the

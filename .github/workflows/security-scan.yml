@@ -7,6 +7,7 @@ name: Security scan
 # `plan` runs for pull requests and any ref but main with a read-only token and only prints the plan;
 # `sync`, the only job with issues: write, runs for a push to main, the hourly schedule, or a manual
 # run on main. A job that can write issues never runs code from a pull request branch.
+# Every job runs only in this repository: mirrors and forks that copy its workflows don't scan or open issues.
 
 on:
   push:
@@ -27,6 +28,7 @@ concurrency:
 jobs:
   test:
     name: security scan / script tests
+    if: github.repository == 'apelogic-ai/steward'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -48,7 +50,9 @@ jobs:
   plan:
     name: security scan / plan
     needs: test
-    if: github.ref != 'refs/heads/main' || github.event_name == 'pull_request'
+    if: >-
+      github.repository == 'apelogic-ai/steward'
+      && (github.ref != 'refs/heads/main' || github.event_name == 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -68,7 +72,9 @@ jobs:
   sync:
     name: security scan / sync issues
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: >-
+      github.repository == 'apelogic-ai/steward'
+      && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
