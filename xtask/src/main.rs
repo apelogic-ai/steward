@@ -1562,6 +1562,174 @@ mod tests {
         }
     }
 
+    /// The steward-web dependencies that must stay exact-version pinned.
+    const EXACT_WEB_DEPENDENCIES: [&str; 4] =
+        ["next", "react", "tailwindcss", "@hey-api/openapi-ts"];
+
+    /// The oldest Next.js release with the fixes #614 required. Upgrades never fail it; only a new advisory that
+    /// needs a newer minimum changes it.
+    const NEXT_SECURITY_FLOOR: (u64, u64, u64) = (16, 4, 1);
+
+    /// The release (`MAJOR.MINOR.PATCH`) and whether it carries a pre-release, when `version` names exactly one
+    /// release rather than a range, a wildcard, or a tag. The versions themselves belong to web/package.json.
+    fn exact_semver(version: &str) -> Option<((u64, u64, u64), bool)> {
+        let (release, pre_release) = match version.split_once('-') {
+            Some((release, pre_release)) => (release, Some(pre_release)),
+            None => (version, None),
+        };
+        let number = |part: &str| {
+            (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| part.parse::<u64>().ok())
+                .flatten()
+        };
+        let mut parts = release.split('.');
+        let parsed = (
+            number(parts.next()?)?,
+            number(parts.next()?)?,
+            number(parts.next()?)?,
+        );
+        if parts.next().is_some() {
+            return None;
+        }
+        let valid_pre_release = pre_release.is_none_or(|tag| {
+            !tag.is_empty()
+                && tag.split('.').all(|identifier| {
+                    !identifier.is_empty()
+                        && identifier
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                })
+        });
+        valid_pre_release.then_some((parsed, pre_release.is_some()))
+    }
+
+    fn exact_web_dependency_pins(web_package: &str) -> Result<(), String> {
+        let manifest: serde_json::Value = serde_json::from_str(web_package)
+            .map_err(|error| format!("steward-web package manifest must be JSON: {error}"))?;
+        for name in EXACT_WEB_DEPENDENCIES {
+            let declared: Vec<&serde_json::Value> = ["dependencies", "devDependencies"]
+                .iter()
+                .filter_map(|section| manifest.get(section)?.get(name))
+                .collect();
+            if declared.is_empty() {
+                return Err(format!("steward-web must depend on {name}"));
+            }
+            for value in declared {
+                let pinned = value.as_str().and_then(exact_semver).ok_or_else(|| {
+                    format!(
+                        "steward-web dependencies must stay exact-version pinned: {name} is {value}"
+                    )
+                })?;
+                let (release, pre_release) = pinned;
+                if name == "next"
+                    && (release < NEXT_SECURITY_FLOOR
+                        || (release == NEXT_SECURITY_FLOOR && pre_release))
+                {
+                    return Err(format!(
+                        "steward-web must keep next at 16.4.1 or later for the #614 security fixes: next is {value}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn web_manifest_with(name: &str, version: &str) -> String {
+        let mut manifest = serde_json::json!({
+            "name": "steward-web",
+            "dependencies": { "next": "16.4.5", "react": "19.2.9" },
+            "devDependencies": { "tailwindcss": "4.3.4", "@hey-api/openapi-ts": "0.99.1" }
+        });
+        for section in ["dependencies", "devDependencies"] {
+            if let Some(dependency) = manifest[section].get_mut(name) {
+                *dependency = serde_json::Value::from(version);
+            }
+        }
+        manifest.to_string()
+    }
+
+    #[test]
+    fn web_dependency_pins_accept_any_exact_version() {
+        // A dependency bump keeps the pin exact; the check must not copy the versions web/package.json owns.
+        for (name, version) in [
+            ("next", "16.4.5"),
+            ("next", "17.0.0"),
+            ("next", "16.5.0-canary.3"),
+            ("react", "19.3.0"),
+            ("tailwindcss", "4.4.0"),
+            ("@hey-api/openapi-ts", "0.100.0"),
+        ] {
+            assert_eq!(
+                exact_web_dependency_pins(&web_manifest_with(name, version)),
+                Ok(()),
+                "{name} {version}"
+            );
+        }
+    }
+
+    #[test]
+    fn web_dependency_pins_refuse_ranges_tags_and_missing_dependencies() {
+        // react lives in dependencies, tailwindcss and openapi-ts in devDependencies: every section is checked.
+        for name in EXACT_WEB_DEPENDENCIES {
+            for version in [
+                "^16.4.5",
+                "~16.4.5",
+                "*",
+                "latest",
+                "16.x",
+                ">=16.4.5",
+                "16.4",
+                "16.4.5 || 17",
+                "",
+            ] {
+                let result = exact_web_dependency_pins(&web_manifest_with(name, version));
+                assert!(
+                    result
+                        .as_ref()
+                        .is_err_and(|refused| refused.contains(&format!("{name} is"))),
+                    "{name} {version:?} must be refused naming {name}: {result:?}"
+                );
+            }
+        }
+        let without_next = serde_json::json!({
+            "dependencies": { "react": "19.2.9" },
+            "devDependencies": { "tailwindcss": "4.3.4", "@hey-api/openapi-ts": "0.99.1" }
+        })
+        .to_string();
+        assert_eq!(
+            exact_web_dependency_pins(&without_next),
+            Err("steward-web must depend on next".to_owned())
+        );
+        // An exact pin in one section doesn't hide a range in the other.
+        let ranged_twice = serde_json::json!({
+            "dependencies": { "next": "16.4.5", "react": "19.2.9" },
+            "devDependencies": { "next": "^16", "tailwindcss": "4.3.4", "@hey-api/openapi-ts": "0.99.1" }
+        })
+        .to_string();
+        assert!(exact_web_dependency_pins(&ranged_twice).is_err());
+        assert!(
+            exact_web_dependency_pins("not json")
+                .is_err_and(|error| error.contains("must be JSON"))
+        );
+    }
+
+    #[test]
+    fn web_dependency_pins_keep_next_at_or_above_its_security_floor() {
+        for version in ["16.3.6", "15.9.9", "16.4.0", "16.4.1-canary.1"] {
+            let result = exact_web_dependency_pins(&web_manifest_with("next", version));
+            assert!(
+                result
+                    .as_ref()
+                    .is_err_and(|refused| refused.contains("16.4.1 or later")),
+                "next {version} is below the #614 floor: {result:?}"
+            );
+        }
+        assert_eq!(
+            exact_web_dependency_pins(&web_manifest_with("next", "16.4.1")),
+            Ok(())
+        );
+    }
+
     #[test]
     fn next_presentation_foundation_is_bun_pinned_nonce_safe_and_route_complete()
     -> Result<(), String> {
@@ -1596,17 +1764,7 @@ mod tests {
                 "Bun workspace is missing {required}"
             );
         }
-        for required in [
-            "\"next\": \"16.4.1\"",
-            "\"react\": \"19.2.8\"",
-            "\"tailwindcss\": \"4.3.3\"",
-            "\"@hey-api/openapi-ts\": \"0.99.0\"",
-        ] {
-            assert!(
-                web_package.contains(required),
-                "steward-web dependencies must stay exact-version pinned: {required}"
-            );
-        }
+        exact_web_dependency_pins(&web_package)?;
         assert!(
             bun_lock.contains("\"sharp\": [\"sharp@0.35.5\""),
             "the web image must resolve sharp 0.35.5 or newer"
