@@ -25,15 +25,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `RELEASE_COMMIT` yet, so released images show `dev` until it does (#699).
   No migration, CRD or chart change.
 - The repository now runs a security scan (`.github/workflows/security-scan.yml`)
-  on every push to `main`, every 30 minutes, and on demand. It checks both Cargo
+  on every push to `main`, every hour, and on demand. It checks both Cargo
   lockfiles (`Cargo.lock` and `e2e/Cargo.lock`) with `cargo deny check advisories`
   and the web app's `bun.lock` with `bun audit`, and keeps one GitHub issue per
   advisory and package, labelled `security` and `severity:<level>`, titled
   `[security] <advisory id> <crate or package>: <summary>`. It opens the issue,
   keeps it current, and closes it when a scan no longer finds the advisory.
   What maintainers should know:
-  - Only runs on `main` change issues; pull requests and manual runs on another
-    branch are dry runs that print the plan.
+  - Only runs on `main` change issues, in the `sync` job, the only one allowed to
+    write issues. Pull requests and manual runs on another branch run the `plan`
+    job, with a read-only token, which prints what it would change.
   - The first run creates the labels `security` and
     `severity:critical|high|medium|low|unknown` if they are missing.
   - Each run resets the title, body and `security`/`severity:*` labels of the
