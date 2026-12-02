@@ -1,0 +1,92 @@
+name: Security scan
+
+# Scans both Cargo lockfiles (cargo deny, with deny.toml's ignore list) and the web app's bun.lock
+# (bun audit) for vulnerable dependencies, and keeps one issue per advisory: opens it, keeps it
+# current, and closes it once a scan no longer finds the advisory. Advisories deny.toml ignores are
+# reported as ignored and get no issue. Two jobs share the scanners (.github/actions/security-scan):
+# `plan` runs for pull requests and any ref but main with a read-only token and only prints the plan;
+# `sync`, the only job with issues: write, runs for a push to main, the hourly schedule, or a manual
+# run on main. A job that can write issues never runs code from a pull request branch.
+# Every job runs only in this repository: mirrors and forks that copy its workflows don't scan or open issues.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Runs that change issues never overlap, so a push and the schedule can't both open the same issue.
+concurrency:
+  group: security-scan-${{ github.event_name == 'pull_request' && github.ref || 'sync' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: security scan / script tests
+    if: github.repository == 'apelogic-ai/steward'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Node runtime
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: Test the issue sync script
+        run: node --test .github/scripts/security-issues.test.mjs
+
+  # Pull requests and runs on any other ref than main only print the plan, with a read-only token: a job
+  # that can write issues never runs code from a pull request branch.
+  plan:
+    name: security scan / plan
+    needs: test
+    if: >-
+      github.repository == 'apelogic-ai/steward'
+      && (github.ref != 'refs/heads/main' || github.event_name == 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Print the issue plan
+        uses: ./.github/actions/security-scan
+        with:
+          dry-run: "true"
+
+  # Only main changes issues: a push to main, the schedule, or a manual run on main.
+  sync:
+    name: security scan / sync issues
+    needs: test
+    if: >-
+      github.repository == 'apelogic-ai/steward'
+      && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Sync security issues
+        uses: ./.github/actions/security-scan
+        with:
+          dry-run: "false"
