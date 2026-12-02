@@ -16,7 +16,8 @@
   },
   "overrides": {
     "cross-spawn": "7.1.0",
-    "js-yaml": "4.3.2"
+    "js-yaml": "4.3.2",
+    "source-map-js": "1.2.2"
   },
   "scripts": {
     "journeys:run": "bun journeys/run.mjs",
