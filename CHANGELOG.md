@@ -25,6 +25,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `RELEASE_COMMIT` yet, so released images show `dev` until it does (#699).
   No migration, CRD or chart change.
 
+- The repository now carries a HyperShell flow, `.hypershell/flows/cve-fix.yaml`,
+  that fixes one open security advisory per hour. It reads the `security` issues
+  the security scan files, picks the most severe one that no open pull request
+  covers, moves the dependency to its fixed version with the smallest change
+  (`cargo update -p <crate> --precise <version>` in every Cargo lockfile that has
+  the crate, or the web app's package manager), has the change reviewed, and
+  waits for the pull request's checks. It never merges, never changes `deny.toml`
+  or other ignore lists, and stops with a comment when no fixed version exists or
+  the fix needs code changes. It has no owner and runs on its roles; its messages
+  are recorded on the run, not sent. Repository tooling only; nothing in the
+  released product changes.
+
 ### Fixed
 
 - A run with managed inference whose coding agent cannot reach the model gateway
