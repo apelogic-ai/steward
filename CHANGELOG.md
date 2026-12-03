@@ -60,10 +60,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The repository now carries a HyperShell flow, `.hypershell/flows/cve-fix.yaml`,
   that fixes one open security advisory per hour. It reads the `security` issues
   the security scan files, picks the most severe one that no open pull request
-  covers, moves the dependency to its fixed version with the smallest change
-  (`cargo update -p <crate> --precise <version>` in every Cargo lockfile that has
-  the crate, or the web app's package manager), has the change reviewed, and
-  waits for the pull request's checks. It never merges, never changes `deny.toml`
+  covers, moves the dependency to its fixed version with the smallest change,
+  has the change reviewed, and waits for the pull request's checks. Its agents
+  are told to change a lockfile only by running its tool, never by hand:
+  `cargo update -p <crate> --precise <version>` in every Cargo lockfile that has
+  the crate, and for `bun.lock` either `bun update` in the directory that declares
+  the package or an override in the root `package.json`, then `bun install`. Each
+  changed lockfile is checked with `cargo metadata --locked`, or with
+  `bun install --frozen-lockfile` and `bun audit`. The tool versions and those
+  results go on a `Toolchain:` line in the pull request's description, or in the
+  rework commit's message, and the flow's reviewer requests changes when a
+  changed lockfile comes without one. When the tool it needs is missing or
+  fails, the flow makes no change and says why in its run. It never merges, never changes `deny.toml`
   or other ignore lists, and stops with a comment when no fixed version exists or
   the fix needs code changes. It has no owner and runs on its roles; its messages
   are posted to the Slack channel `#test` by the reviewer role when a fix is ready or the flow stops. A run
