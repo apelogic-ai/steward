@@ -116,6 +116,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Updated `kube` to 4.2.1 for RUSTSEC-2026-0600 and `url` to 2.5.9 for
   RUSTSEC-2026-0592 (with `form_urlencoded` 1.2.3). No configuration or API
   change.
+- Updated `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650,
+  and `pin-project-lite` to 0.2.19 (0.2.17 was yanked), in both `Cargo.lock` and
+  `e2e/Cargo.lock`. No configuration or API change.
+- The Claude Code and Codex reference runtime images now install `jq` and
+  `libjq1` 1.7.1-3ubuntu0.24.04.3, the current Ubuntu 24.04 security update.
+  The previously pinned 1.7.1-3ubuntu0.24.04.2 packages are no longer
+  published, so those image builds failed.
 
 ## [0.3.36] - 2026-11-20
 
