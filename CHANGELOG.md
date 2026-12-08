@@ -74,8 +74,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   fails, the flow makes no change and says why in its run. It never merges, never changes `deny.toml`
   or other ignore lists, and stops with a comment when no fixed version exists or
   the fix needs code changes. It has no owner and runs on its roles; its messages
-  are posted to the Slack channel `#test` by the reviewer role when a fix is ready, needs a person's
-  decision, stops or fails. A run with nothing to fix says nothing. The reviewer decides on its own: it
+  are posted by a separate reporter role, which writes no code and reviews nothing: to the Slack channel
+  `#agent-security` when a fix is ready, and to `#agent-alerts` when it needs a person's decision,
+  stops or fails. A run with nothing to fix says nothing. The reviewer decides on its own: it
   reads the issue, the pull request and its checks with GitHub's read tools (`github.issue_read`,
   `github.pull_request_read`, and `github.get_global_security_advisory` for GHSA advisories), and
   hands the pull request to a person, with a message, only when a condition can't be checked. A merge
