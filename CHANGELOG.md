@@ -9,11 +9,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- The security fix flow (`.hypershell/flows/cve-fix.yaml`) no longer picks the same advisory again and again when
-  only a code change can fix it. The developer comments its analysis on the issue and labels it `needs-code-change`,
-  the run ends escalated for a person, and triage skips that label and moves on to the next advisory. The flow posts
-  no Slack messages: an escalated run and the label are what a person watches.
-
 - The account menu (your name in the lower-left corner) now shows the product
   name, copyright holder, version with release commit, and build date of the
   running installation, between **Account settings** and **Log out** (#698).
@@ -65,7 +60,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The repository now carries a HyperShell flow, `.hypershell/flows/cve-fix.yaml`,
   that fixes one open security advisory per hour. It reads the `security` issues
   the security scan files, picks the most severe one that no open pull request
-  covers, moves the dependency to its fixed version with the smallest change,
+  covers and no person has taken over (label `needs-code-change`), moves the
+  dependency to its fixed version with the smallest change,
   has the change reviewed, and waits for the pull request's checks. Its agents
   are told to change a lockfile only by running its tool, never by hand:
   `cargo update -p <crate> --precise <version>` in every Cargo lockfile that has
@@ -76,15 +72,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   results go on a `Toolchain:` line in the pull request's description, or in the
   rework commit's message, and the flow's reviewer requests changes when a
   changed lockfile comes without one. When the tool it needs is missing or
-  fails, the flow makes no change and says why in its run. It never merges, never changes `deny.toml`
-  or other ignore lists, and stops with a comment when no fixed version exists or
-  the fix needs code changes. It has no owner and runs on its roles; its messages
-  are posted by a separate reporter role, which writes no code and reviews nothing: to the Slack channel
-  `#agent-security` when a fix is ready, and to `#agent-alerts` when it needs a person's decision,
-  stops or fails. A run with nothing to fix says nothing. The reviewer decides on its own: it
+  fails, the flow makes no change and says why in its run. It never merges and never changes `deny.toml`
+  or other ignore lists. When no dependency-only fix exists (no fixed version, an unmaintained package, or a fix
+  that needs code changes), the developer comments its analysis on the issue and labels it `needs-code-change`, the
+  run ends escalated for a person, and later runs skip that issue and move on to the next advisory. It has no owner,
+  runs on its roles and posts no messages: an escalated run and the label are what a person watches. The reviewer decides on its own: it
   reads the issue, the pull request and its checks with GitHub's read tools (`github.issue_read`,
   `github.pull_request_read`, and `github.get_global_security_advisory` for GHSA advisories), and
-  hands the pull request to a person, with a message, only when a condition can't be checked. A merge
+  hands the pull request to a person only when a condition can't be checked. A merge
   conflict while waiting for checks stops the flow with its reason instead of reporting the fix as ready.
   The triage step answers with the bare JSON object, as the platform requires. Repository tooling only;
   nothing in the released product changes.
