@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- The security fix flow (`.hypershell/flows/cve-fix.yaml`) no longer picks the same advisory again and again when
+  only a code change can fix it. The developer comments its analysis on the issue and labels it `needs-code-change`,
+  the run ends escalated for a person, and triage skips that label and moves on to the next advisory. The flow posts
+  no Slack messages: an escalated run and the label are what a person watches.
+
 - The account menu (your name in the lower-left corner) now shows the product
   name, copyright holder, version with release commit, and build date of the
   running installation, between **Account settings** and **Log out** (#698).
