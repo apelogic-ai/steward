@@ -81,7 +81,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `github.pull_request_read`, and `github.get_global_security_advisory` for GHSA advisories), and
   hands the pull request to a person only when a condition can't be checked. A merge
   conflict while waiting for checks stops the flow with its reason instead of reporting the fix as ready.
-  The triage step answers with the bare JSON object, as the platform requires. Repository tooling only;
+  Before it starts a fix, a separate coverage step ends the run with no work when an open pull request covers every
+  affected lockfile or the default branch is already fixed; partial coverage continues with the same advisory. The
+  triage step answers with the bare JSON object, as the platform requires. Repository tooling only;
   nothing in the released product changes.
 
 ### Fixed
