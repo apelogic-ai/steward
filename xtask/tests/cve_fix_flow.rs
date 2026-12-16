@@ -23,6 +23,42 @@ fn state<'a>(source: &'a str, name: &str) -> &'a str {
     &tail[..end]
 }
 
+fn tools(block: &str) -> Vec<&str> {
+    let Some((_, after_tools)) = block.split_once("      tools:\n") else {
+        return Vec::new();
+    };
+    after_tools
+        .split("      prompt:\n")
+        .next()
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.strip_prefix("        - "))
+        .collect()
+}
+
+fn has_coverage_boundary(source: &str) -> bool {
+    let triage = state(source, "triage");
+    let coverage = state(source, "coverage");
+    tools(triage) == ["github.list_issues"]
+        && triage.contains("      found: coverage")
+        && !triage.contains("      found: fix")
+        && coverage.contains("      output: subject")
+        && tools(coverage) == ["github.issue_read", "github.search_pull_requests"]
+        && coverage.contains("      found: fix")
+        && coverage.contains("      none: done")
+        && !coverage.contains("    next: fix")
+}
+
+#[test]
+fn coverage_state_has_the_tools_and_routes_needed_to_make_the_decision() {
+    let source = flow();
+    assert!(has_coverage_boundary(&source));
+
+    let without_pull_request_search =
+        source.replacen("        - github.search_pull_requests\n", "", 1);
+    assert!(!has_coverage_boundary(&without_pull_request_search));
+}
+
 #[test]
 fn an_open_pull_request_covering_every_affected_lockfile_ends_with_no_work() {
     let source = flow();
