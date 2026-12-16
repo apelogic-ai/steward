@@ -4925,6 +4925,10 @@ mod tests {
                 "with": { "persist-credentials": false },
             }),
             serde_json::json!({
+                "name": "Pull Docker Hub images through mirror.gcr.io",
+                "uses": "./.github/actions/docker-hub-mirror",
+            }),
+            serde_json::json!({
                 "name": "Install Helm",
                 "uses": "./.github/actions/setup-tools",
                 "with": { "kubernetes-tools": "true", "workflow-tools": "true" },

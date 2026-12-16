@@ -70,6 +70,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
+
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal
 
@@ -119,6 +122,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
 
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal --component clippy,rustfmt
@@ -175,6 +181,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
+
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal
 
@@ -211,6 +220,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
+
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal
 
@@ -240,6 +252,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
 
       - name: Restore governed Connections test artifacts
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
@@ -286,6 +301,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
+
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal
 
@@ -310,6 +328,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
 
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal
@@ -353,6 +374,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
 
       - name: Build Codex reference runtime
         run: docker build --platform linux/amd64 --file build/codex-reference.Dockerfile --tag steward-codex-runtime:release-validation .
@@ -398,6 +422,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
 
       - name: Build Claude Code reference runtime
         run: docker build --platform linux/amd64 --file build/claude-code-reference.Dockerfile --tag steward-claude-code-runtime:release-validation .
@@ -466,6 +493,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
 
       - name: Install Helm
         uses: ./.github/actions/setup-tools
@@ -634,6 +664,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
 
       # "latest" means latest upstream conformance target, not a different Rust release.
       - name: Install Steward Rust toolchain
