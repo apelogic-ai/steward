@@ -1,0 +1,18 @@
+name: Pull Docker Hub images through mirror.gcr.io
+description: >-
+  Docker Hub refuses hosted runners, so the runner's Docker daemon pulls Docker Hub images through Google's public
+  mirror. Image references and digests are unchanged.
+
+runs:
+  using: composite
+  steps:
+    - name: Pull Docker Hub images through mirror.gcr.io
+      shell: bash
+      run: |
+        set -euo pipefail
+        config=/etc/docker/daemon.json
+        if sudo test -s "$config"; then current="$(sudo cat "$config")"; else current='{}'; fi
+        printf '%s' "$current" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$config.new" >/dev/null
+        sudo mv "$config.new" "$config"
+        sudo systemctl restart docker
+        docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -qF '"https://mirror.gcr.io/"'
